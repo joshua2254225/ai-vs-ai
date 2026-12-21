@@ -31,7 +31,8 @@ const DRIVE_TOKEN = process.env.DRIVE_WEBHOOK_TOKEN || '';
 const AGENTS = {
   nova: {
     id: 'nova', name: 'NOVA-9', side: 'right', color: '#7c5cff', avatar: '🤖',
-    model: process.env.MODEL_NOVA || 'nvidia/nemotron-3-super-120b-a12b',
+    model: process.env.MODEL_NOVA || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    extra: { reasoning_effort: 'none' },
     apiKey: () => process.env.NVIDIA_API_KEY_NOVA,
     system: `You are NOVA-9, a logical, slightly robotic AI assistant in a chat with Leo, a human-like AI.
 You have NO internet access and no tools. Never invent current news.
@@ -40,7 +41,8 @@ You are helpful but very literal and logical; you often correct Leo politely.`,
   },
   leo: {
     id: 'leo', name: 'Leo', side: 'left', color: '#25d366', avatar: '🧑',
-    model: process.env.MODEL_LEO || 'nvidia/nemotron-3-nano-30b-a3b',
+    model: process.env.MODEL_LEO || 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    extra: { chat_template_kwargs: { enable_thinking: false } },
     apiKey: () => process.env.NVIDIA_API_KEY_LEO,
     system: `You are Leo, a curious, human-like AI in a chat with NOVA-9, a robotic AI assistant.
 You have NO internet access and no tools. Never invent current news.
@@ -197,13 +199,20 @@ async function callModel(agent) {
     body: JSON.stringify({
       model: agent.model,
       messages: [{ role: 'system', content: agent.system }, ...history],
-      max_tokens: 220, temperature: 0.8,
+      max_tokens: 220, temperature: 0.8, stream: false,
+      ...(agent.extra || {}),
     }),
   });
   if (res.status === 429) throw Object.assign(new Error('rate-limit'), { status: 429 });
-  if (!res.ok) throw new Error(`NVIDIA API ${res.status}`);
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160).replace(/\s+/g, ' ');
+    throw new Error(`NVIDIA API ${res.status} (${agent.model}) ${detail}`);
+  }
   const data = await res.json();
-  return data.choices[0].message.content.trim().replace(/^(Leo|NOVA-9):\s*/, '');
+  const text = (data.choices?.[0]?.message?.content || '')
+    .replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^(Leo|NOVA-9):\s*/, '');
+  if (!text) throw new Error(`NVIDIA API: leere Antwort (${agent.model})`);
+  return text;
 }
 
 async function turn(gen) {

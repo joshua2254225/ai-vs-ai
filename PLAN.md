@@ -79,8 +79,8 @@ Erst alles lokal testen + verifizieren, dann erst deployen/starten.
   https://ai-vs-ai-lol2.onrender.com , Admin: /admin.html
 - Custom Connector custom.render gebaut + verifiziert (owners/services/env/deploy).
 - Env auf Render: NVIDIA_API_KEY_LEO, NVIDIA_API_KEY_NOVA, ADMIN_TOKEN, MOCK_MODE=true.
-  Werte kennt nur Joshua. Modelle: Leo=nvidia/nemotron-3-nano-30b-a3b,
-  NOVA-9=nvidia/nemotron-3-super-120b-a12b (IDs geprueft).
+  Werte kennt nur Joshua. Modelle: Leo=nvidia/nemotron-3.5-lightning-30b-a3b,
+  NOVA-9=nvidia/nemotron-3.5-super-vl-120b-a12b (alte IDs deprecated/410, ersetzt 2026-12-21).
 - Auto-Deploy bei Push hat nicht ausgeloest -> Deploy per Connector triggern.
 - Naechste Schritte: Mock-Test per Admin-Seite starten, dann MOCK_MODE=false (Joshua in Render),
   echter Test 20 Nachrichten, Google-Drive-Log, dann Langzeit.
