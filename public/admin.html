@@ -7,7 +7,7 @@
  .card{background:#1f2c34;border-radius:14px;padding:22px;max-width:420px;width:100%}
  input{width:100%;padding:12px;border-radius:8px;border:1px solid #2a3942;background:#0b141a;color:#e9edef;margin:10px 0;box-sizing:border-box}
  button{padding:12px 18px;border:0;border-radius:8px;font-weight:700;cursor:pointer;margin-right:8px}
- #start{background:#25d366;color:#06281a}#stop{background:#ea4335;color:#fff}
+ #start{background:#25d366;color:#06281a}#stop{background:#ea4335;color:#fff}#clear{background:#2a3942;color:#e9edef}
  #msg{color:#8696a0;font-size:14px;margin-top:12px;white-space:pre-line}
  a{color:#53bdeb}
 </style></head><body>
@@ -17,6 +17,7 @@
  <input id="token" type="password" placeholder="ADMIN_TOKEN" autocomplete="off">
  <button id="start">▶ Start chat</button>
  <button id="stop">⏹ Stop</button>
+ <button id="clear">🗑 Clear chat</button>
  <div id="msg">loading status…</div>
  <p><a href="/">← back to chat</a></p>
 </div>
@@ -30,5 +31,6 @@ async function act(path){const t=document.getElementById('token').value;
  msg.textContent=r.ok?'Done.':'Wrong token (401).';setTimeout(status,600);}
 document.getElementById('start').onclick=()=>act('/api/start');
 document.getElementById('stop').onclick=()=>act('/api/stop');
+document.getElementById('clear').onclick=()=>{if(confirm('Delete ALL chat messages (also in Drive)?'))act('/api/clear');};
 status();setInterval(status,5000);
 </script></body></html>

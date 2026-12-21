@@ -51,10 +51,25 @@ function doGet(e) {
   return json_({ ok: true, messages: readMessages_() });
 }
 
-// Eine Nachricht anhaengen (doppelte IDs werden ignoriert)
+// Eine Nachricht anhaengen (doppelte IDs werden ignoriert).
+// Aktionen: {action:'clear'} leert den Chat komplett,
+// {action:'clearBefore', before:'<ISO-Zeit>'} loescht nur aeltere Nachrichten
+// (einmaliges Aufraeumen, spaetere Nachrichten bleiben sicher erhalten).
 function doPost(e) {
   var body = JSON.parse(e.postData.contents);
   if (!tokenOk_(body.token)) return json_({ ok: false, error: 'unauthorized' });
+  if (body.action === 'clear' || body.action === 'clearBefore') {
+    var lock2 = LockService.getScriptLock();
+    lock2.waitLock(10000);
+    try {
+      var keep = body.action === 'clear' ? []
+        : readMessages_().filter(function (m) { return String(m.ts) >= String(body.before); });
+      getFile_().setContent(keep.map(function (m) { return JSON.stringify(m); }).join('\n') + (keep.length ? '\n' : ''));
+      return json_({ ok: true, count: keep.length });
+    } finally {
+      lock2.releaseLock();
+    }
+  }
   var msg = body.message;
   if (!msg || typeof msg.id !== 'number' || typeof msg.text !== 'string') {
     return json_({ ok: false, error: 'invalid message' });

@@ -58,6 +58,7 @@ let sentThisHour = [];
 let generation = 0;      // verhindert doppelte Loops bei schnellem Stop/Start
 let drivePending = 0;
 let driveLastError = null;
+let lastModelError = null;
 let driveQueue = Promise.resolve();
 
 // Log laden (lokal; spaeter Google Drive als Wahrheit)
@@ -130,6 +131,33 @@ async function restoreFromDrive() {
   }
 }
 
+// Chat leeren: komplett (before=null) oder nur Nachrichten vor einem Zeitpunkt.
+// CLEAR_BEFORE ist damit einmalig/sicher: spaetere echte Nachrichten bleiben.
+async function clearChat(before) {
+  stop();
+  await driveQueue; // erst alle laufenden Drive-Speicherungen fertig werden lassen
+  const keep = before ? messages.filter(m => String(m.ts) >= before) : [];
+  const removed = messages.length - keep.length;
+  messages = keep;
+  try {
+    fs.writeFileSync(LOG_FILE, keep.map(m => JSON.stringify(m)).join('\n') + (keep.length ? '\n' : ''));
+  } catch (e) { console.error(e); }
+  mockIdx = { nova: 1, leo: 0 };
+  if (DRIVE_URL && DRIVE_TOKEN) {
+    try {
+      await driveRequest('POST', before
+        ? { token: DRIVE_TOKEN, action: 'clearBefore', before }
+        : { token: DRIVE_TOKEN, action: 'clear' });
+      driveLastError = null;
+    } catch (e) {
+      driveLastError = e.message;
+      console.error('Drive-Leeren fehlgeschlagen:', e.message);
+    }
+  }
+  console.log(`Chat geleert: ${removed} Nachrichten entfernt, ${keep.length} behalten`);
+  return { removed, kept: keep.length };
+}
+
 function saveMessage(msg) {
   messages.push(msg);
   try { fs.appendFileSync(LOG_FILE, JSON.stringify(msg) + '\n'); } catch (e) { console.error(e); }
@@ -196,12 +224,14 @@ async function turn(gen) {
     await new Promise(r => setTimeout(r, Math.min(6000, Math.max(1200, text.length * 45))));
     if (!running || gen !== generation) return; // gestoppt/neu gestartet: alter Loop endet
     typing = null;
+    lastModelError = null;
     saveMessage({ id: nextMessageId(), agent: nextId, name: agent.name, text, ts: new Date().toISOString() });
     sentThisHour.push(Date.now());
     console.log(`${agent.name}: ${text}`);
   } catch (e) {
     if (gen !== generation) return;
     typing = null;
+    lastModelError = `${agent.name}: ${e.message}`;
     console.error('Fehler:', e.message);
     const wait = e.status === 429 ? 120_000 : 30_000; // 429 -> 2 min Pause
     timer = setTimeout(() => turn(gen), wait); return;
@@ -222,14 +252,19 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (url.pathname === '/health') return json({ ok: true, running, messages: messages.length, mock: MOCK,
+    modelError: lastModelError,
     drive: { configured: Boolean(DRIVE_URL && DRIVE_TOKEN), pending: drivePending, lastError: driveLastError } });
   if (url.pathname === '/api/state') {
     return json({ running, typing, mock: MOCK,
       agents: Object.values(AGENTS).map(a => ({ id: a.id, name: a.name, side: a.side, color: a.color, avatar: a.avatar })),
       messages: messages.slice(-200) });
   }
-  if (url.pathname === '/api/start' || url.pathname === '/api/stop') {
+  if (url.pathname === '/api/start' || url.pathname === '/api/stop' || url.pathname === '/api/clear') {
     if (!ADMIN_TOKEN || req.headers['x-admin-token'] !== ADMIN_TOKEN) return json({ error: 'unauthorized' }, 401);
+    if (url.pathname === '/api/clear') {
+      clearChat(null).then(r => json({ running, ...r }));
+      return;
+    }
     url.pathname === '/api/start' ? start() : stop();
     return json({ running });
   }
@@ -244,6 +279,9 @@ const server = http.createServer((req, res) => {
 });
 
 await restoreFromDrive();
+// Einmaliges Aufraeumen per Env: alles vor CLEAR_BEFORE loeschen (z. B. Mock-Chat).
+// Sicher wiederholbar, weil spaetere Nachrichten nie angefasst werden.
+if (process.env.CLEAR_BEFORE) await clearChat(process.env.CLEAR_BEFORE);
 // Mock-Zeilen nach Wiederherstellung nicht von vorne wiederholen
 mockIdx.nova = Math.max(1, messages.filter(m => m.agent === 'nova').length);
 mockIdx.leo = messages.filter(m => m.agent === 'leo').length;
