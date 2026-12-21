@@ -44,7 +44,7 @@
 <script>
 const chat = document.getElementById('chat');
 const statusEl = document.getElementById('status');
-let lastId = 0, agents = {}, lastDay = '';
+let lastId = 0, agents = {}, lastDay = '', epoch;
 function dayChip(ts) {
   const d = new Date(ts), key = d.toDateString();
   if (key === lastDay) return; lastDay = key;
@@ -73,6 +73,9 @@ async function poll() {
     const s = await (await fetch('/api/state')).json();
     agents = Object.fromEntries(s.agents.map(a => [a.id, a]));
     document.getElementById('mock').hidden = !s.mock;
+    // Chat wurde geleert/neu gestartet: alte Blasen ohne Neuladen entfernen
+    if (epoch !== undefined && s.epoch !== epoch) { chat.innerHTML = ''; lastId = 0; lastDay = ''; }
+    epoch = s.epoch;
     for (const m of s.messages) if (m.id > lastId) { addMsg(m); lastId = m.id; }
     document.querySelector('.typing')?.remove();
     if (s.typing) {

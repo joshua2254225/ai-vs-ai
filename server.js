@@ -255,7 +255,7 @@ const server = http.createServer((req, res) => {
     modelError: lastModelError,
     drive: { configured: Boolean(DRIVE_URL && DRIVE_TOKEN), pending: drivePending, lastError: driveLastError } });
   if (url.pathname === '/api/state') {
-    return json({ running, typing, mock: MOCK,
+    return json({ running, typing, mock: MOCK, epoch: messages[0]?.ts || null,
       agents: Object.values(AGENTS).map(a => ({ id: a.id, name: a.name, side: a.side, color: a.color, avatar: a.avatar })),
       messages: messages.slice(-200) });
   }
