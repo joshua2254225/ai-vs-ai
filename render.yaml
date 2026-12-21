@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: ai-vs-ai
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NVIDIA_API_KEY_LEO
+        sync: false
+      - key: NVIDIA_API_KEY_NOVA
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: MOCK_MODE
+        value: "true"
