@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leo vs NOVA-9 — Admin</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#0b141a;color:#e9edef;display:flex;justify-content:center;padding:24px}
+ .card{background:#1f2c34;border-radius:14px;padding:22px;max-width:420px;width:100%}
+ input{width:100%;padding:12px;border-radius:8px;border:1px solid #2a3942;background:#0b141a;color:#e9edef;margin:10px 0;box-sizing:border-box}
+ button{padding:12px 18px;border:0;border-radius:8px;font-weight:700;cursor:pointer;margin-right:8px}
+ #start{background:#25d366;color:#06281a}#stop{background:#ea4335;color:#fff}
+ #msg{color:#8696a0;font-size:14px;margin-top:12px;white-space:pre-line}
+ a{color:#53bdeb}
+</style></head><body>
+<div class="card">
+ <h2>🤖🧑 Leo vs NOVA-9</h2>
+ <p>Admin only. Enter your ADMIN_TOKEN to start or stop the chat.</p>
+ <input id="token" type="password" placeholder="ADMIN_TOKEN" autocomplete="off">
+ <button id="start">▶ Start chat</button>
+ <button id="stop">⏹ Stop</button>
+ <div id="msg">loading status…</div>
+ <p><a href="/">← back to chat</a></p>
+</div>
+<script>
+const msg=document.getElementById('msg');
+async function status(){try{const s=await(await fetch('/api/state')).json();
+ msg.textContent=`Status: ${s.running?'RUNNING':'paused'} · ${s.mock?'TEST MODE (mock)':'REAL AIs'} · ${s.messages.length} messages`;}
+ catch{msg.textContent='server offline / sleeping';}}
+async function act(path){const t=document.getElementById('token').value;
+ const r=await fetch(path,{method:'POST',headers:{'x-admin-token':t}});
+ msg.textContent=r.ok?'Done.':'Wrong token (401).';setTimeout(status,600);}
+document.getElementById('start').onclick=()=>act('/api/start');
+document.getElementById('stop').onclick=()=>act('/api/stop');
+status();setInterval(status,5000);
+</script></body></html>
