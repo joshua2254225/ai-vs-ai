@@ -23,6 +23,10 @@ const DELAY_MIN = +(process.env.DELAY_MIN_MS || 8000);
 const DELAY_MAX = +(process.env.DELAY_MAX_MS || 15000);
 const MAX_PER_HOUR = +(process.env.MAX_PER_HOUR || 300);
 const LOG_FILE = path.join(__dirname, 'data', 'chat-log.jsonl');
+// Google-Drive-Speicherung ueber ein Apps-Script-Webhook (siehe drive-apps-script.gs).
+// Ohne diese zwei Variablen laeuft alles wie bisher nur mit lokaler Datei.
+const DRIVE_URL = process.env.DRIVE_WEBHOOK_URL || '';
+const DRIVE_TOKEN = process.env.DRIVE_WEBHOOK_TOKEN || '';
 
 const AGENTS = {
   nova: {
@@ -51,6 +55,10 @@ let running = false;
 let typing = null;       // agent-id oder null
 let timer = null;
 let sentThisHour = [];
+let generation = 0;      // verhindert doppelte Loops bei schnellem Stop/Start
+let drivePending = 0;
+let driveLastError = null;
+let driveQueue = Promise.resolve();
 
 // Log laden (lokal; spaeter Google Drive als Wahrheit)
 try {
@@ -60,10 +68,72 @@ try {
   }
 } catch (e) { console.error('Log laden fehlgeschlagen:', e.message); }
 
+function nextMessageId() {
+  return messages.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
+}
+
+async function driveRequest(method, body) {
+  const url = method === 'GET'
+    ? `${DRIVE_URL}${DRIVE_URL.includes('?') ? '&' : '?'}token=${encodeURIComponent(DRIVE_TOKEN)}`
+    : DRIVE_URL;
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`Drive-Webhook HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error(`Drive-Webhook: ${data.error || 'unbekannter Fehler'}`);
+  return data;
+}
+
+// Nachrichten der Reihe nach an Drive schicken; Fehler stoppen den Chat nie.
+function queueDrive(msg) {
+  if (!DRIVE_URL || !DRIVE_TOKEN) return;
+  drivePending++;
+  driveQueue = driveQueue.then(async () => {
+    try {
+      try {
+        await driveRequest('POST', { token: DRIVE_TOKEN, message: msg });
+      } catch {
+        await new Promise(r => setTimeout(r, 2000)); // ein Retry
+        await driveRequest('POST', { token: DRIVE_TOKEN, message: msg });
+      }
+      driveLastError = null;
+    } catch (e) {
+      driveLastError = e.message;
+      console.error('Drive-Speichern fehlgeschlagen:', e.message);
+    } finally {
+      drivePending--;
+    }
+  });
+}
+
+// Beim Start den Chat aus Drive wiederherstellen (Render loescht lokale Dateien).
+async function restoreFromDrive() {
+  if (!DRIVE_URL || !DRIVE_TOKEN) return;
+  try {
+    const data = await driveRequest('GET');
+    const remote = (data.messages || []).filter(m =>
+      m && Number.isInteger(m.id) && typeof m.agent === 'string' && typeof m.text === 'string');
+    const seen = new Set(messages.map(m => `${m.id}|${m.ts}|${m.text}`));
+    for (const m of remote) {
+      if (!seen.has(`${m.id}|${m.ts}|${m.text}`)) messages.push(m);
+    }
+    messages.sort((a, b) => String(a.ts).localeCompare(String(b.ts)) || a.id - b.id);
+    driveLastError = null;
+    console.log(`Drive: ${remote.length} Nachrichten wiederhergestellt, gesamt ${messages.length}`);
+  } catch (e) {
+    driveLastError = e.message;
+    console.error('Drive-Wiederherstellung fehlgeschlagen:', e.message);
+  }
+}
+
 function saveMessage(msg) {
   messages.push(msg);
   try { fs.appendFileSync(LOG_FILE, JSON.stringify(msg) + '\n'); } catch (e) { console.error(e); }
-  // TODO Phase 1.5: hier zusaetzlich in Google-Drive-Ordner appenden
+  queueDrive(msg);
 }
 
 const MOCK_LINES = {
@@ -108,13 +178,13 @@ async function callModel(agent) {
   return data.choices[0].message.content.trim().replace(/^(Leo|NOVA-9):\s*/, '');
 }
 
-async function turn() {
-  if (!running) return;
+async function turn(gen) {
+  if (!running || gen !== generation) return;
   const now = Date.now();
   sentThisHour = sentThisHour.filter(t => now - t < 3600_000);
   if (sentThisHour.length >= MAX_PER_HOUR) {
     console.log('Stundenlimit erreicht, pausiere 10 min');
-    timer = setTimeout(turn, 600_000); return;
+    timer = setTimeout(() => turn(gen), 600_000); return;
   }
   const nextId = messages.length === 0 ? ORDER[0]
     : ORDER[(ORDER.indexOf(messages[messages.length - 1].agent) + 1) % ORDER.length];
@@ -124,28 +194,35 @@ async function turn() {
     const text = messages.length === 0 ? 'How can I help you today?' : await callModel(agent);
     // Tippzeit simulieren: ~45ms pro Zeichen, min 1.2s, max 6s
     await new Promise(r => setTimeout(r, Math.min(6000, Math.max(1200, text.length * 45))));
-    if (!running) { typing = null; return; }
+    if (!running || gen !== generation) return; // gestoppt/neu gestartet: alter Loop endet
     typing = null;
-    saveMessage({ id: messages.length + 1, agent: nextId, name: agent.name, text, ts: new Date().toISOString() });
+    saveMessage({ id: nextMessageId(), agent: nextId, name: agent.name, text, ts: new Date().toISOString() });
     sentThisHour.push(Date.now());
     console.log(`${agent.name}: ${text}`);
   } catch (e) {
+    if (gen !== generation) return;
     typing = null;
     console.error('Fehler:', e.message);
     const wait = e.status === 429 ? 120_000 : 30_000; // 429 -> 2 min Pause
-    timer = setTimeout(turn, wait); return;
+    timer = setTimeout(() => turn(gen), wait); return;
   }
   const delay = DELAY_MIN + Math.random() * (DELAY_MAX - DELAY_MIN);
-  timer = setTimeout(turn, delay);
+  timer = setTimeout(() => turn(gen), delay);
 }
 
-function start() { if (!running) { running = true; turn(); } }
-function stop() { running = false; typing = null; clearTimeout(timer); }
+function start() {
+  if (running) return;
+  running = true;
+  const gen = ++generation;
+  turn(gen);
+}
+function stop() { running = false; generation++; typing = null; clearTimeout(timer); }
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-  if (url.pathname === '/health') return json({ ok: true, running, messages: messages.length, mock: MOCK });
+  if (url.pathname === '/health') return json({ ok: true, running, messages: messages.length, mock: MOCK,
+    drive: { configured: Boolean(DRIVE_URL && DRIVE_TOKEN), pending: drivePending, lastError: driveLastError } });
   if (url.pathname === '/api/state') {
     return json({ running, typing, mock: MOCK,
       agents: Object.values(AGENTS).map(a => ({ id: a.id, name: a.name, side: a.side, color: a.color, avatar: a.avatar })),
@@ -166,4 +243,20 @@ const server = http.createServer((req, res) => {
   json({ error: 'not found' }, 404);
 });
 
-server.listen(PORT, () => console.log(`AI vs AI laeuft auf Port ${PORT} (Mock: ${MOCK})`));
+await restoreFromDrive();
+// Mock-Zeilen nach Wiederherstellung nicht von vorne wiederholen
+mockIdx.nova = Math.max(1, messages.filter(m => m.agent === 'nova').length);
+mockIdx.leo = messages.filter(m => m.agent === 'leo').length;
+
+server.listen(PORT, () => {
+  console.log(`AI vs AI laeuft auf Port ${PORT} (Mock: ${MOCK})`);
+  // Auto-Start nach Render-Neustart/Aufwachen (nur wenn AUTO_START=true gesetzt ist,
+  // damit der Chat nie ungefragt loslaeuft). Zustand kommt aus Drive.
+  if (process.env.AUTO_START === 'true') { console.log('AUTO_START: Chat laeuft weiter'); start(); }
+  // Keep-alive: alle 10 min die eigene oeffentliche URL pingen, damit Render Free
+  // nicht nach 15 min einschlaeft, solange der Chat laeuft.
+  const selfUrl = process.env.RENDER_EXTERNAL_URL;
+  if (selfUrl) setInterval(() => {
+    if (running) fetch(selfUrl + '/health').catch(() => {});
+  }, 10 * 60_000);
+});

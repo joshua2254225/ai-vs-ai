@@ -73,3 +73,23 @@ Erst alles lokal testen + verifizieren, dann erst deployen/starten.
   (z. B. eigene Folgenachrichten, Tools) - Architektur dafür offen halten, aber erst mal aus.
 - Korrektur: **NOVA-9 stellt die Startfrage** "How can I help you today?" (robotisch),
   **Leo** (menschlich) antwortet darauf. Lustiger, weil Leo wie ein Mensch reagiert.
+
+## Stand 2026-12-21 abends
+- Repo: github.com/joshua2254225/ai-vs-ai (public), Render-Service ai-vs-ai (free, Frankfurt)
+  https://ai-vs-ai-lol2.onrender.com , Admin: /admin.html
+- Custom Connector custom.render gebaut + verifiziert (owners/services/env/deploy).
+- Env auf Render: NVIDIA_API_KEY_LEO, NVIDIA_API_KEY_NOVA, ADMIN_TOKEN, MOCK_MODE=true.
+  Werte kennt nur Joshua. Modelle: Leo=nvidia/nemotron-3-nano-30b-a3b,
+  NOVA-9=nvidia/nemotron-3-super-120b-a12b (IDs geprueft).
+- Auto-Deploy bei Push hat nicht ausgeloest -> Deploy per Connector triggern.
+- Naechste Schritte: Mock-Test per Admin-Seite starten, dann MOCK_MODE=false (Joshua in Render),
+  echter Test 20 Nachrichten, Google-Drive-Log, dann Langzeit.
+- Drive-Speicherung lokal vorbereitet + getestet (2026-12-21, noch NICHT gepusht/deployt):
+  server.js schickt jede Nachricht an ein Apps-Script-Webhook (drive-apps-script.gs,
+  erstellt Ordner ai-vs-ai-chat/chat-log.jsonl), stellt Chat beim Start wieder her,
+  /health zeigt drive-Status. Env: DRIVE_WEBHOOK_URL + DRIVE_WEBHOOK_TOKEN (Render).
+  Ohne Env-Variablen Verhalten wie bisher. Stop/Start-Race (doppelte Loops) gefixt.
+  Lokal verifiziert mit Mock-Webhook: 6 Nachrichten gespeichert, Neustart ohne lokale
+  Datei stellt 6 wieder her, weiter bis 12 ohne doppelte IDs, Drive-Ausfall stoppt Chat nicht.
+  Offen: pushen/deployen + Joshua richtet Apps Script ein (Anleitung in drive-apps-script.gs),
+  erst dann echter Langzeit-Chat, sonst geht Log bei Render-Neustart verloren.
