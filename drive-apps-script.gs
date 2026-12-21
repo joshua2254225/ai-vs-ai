@@ -30,19 +30,54 @@ function tokenOk_(token) {
   return Boolean(expected) && token === expected;
 }
 
-function getFile_() {
+// Alle gleichnamigen Ordner/Dateien einsammeln: Drive erlaubt Duplikate,
+// und getFoldersByName/getFilesByName liefern sonst mal die eine, mal die
+// andere Datei (Chat wuerde bei jedem Neustart von vorne beginnen).
+function listFiles_() {
+  var out = [];
   var folders = DriveApp.getFoldersByName(FOLDER_NAME);
-  var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(FOLDER_NAME);
-  var files = folder.getFilesByName(FILE_NAME);
-  return files.hasNext() ? files.next() : folder.createFile(FILE_NAME, '');
+  var sawFolder = false;
+  while (folders.hasNext()) {
+    sawFolder = true;
+    var files = folders.next().getFilesByName(FILE_NAME);
+    while (files.hasNext()) out.push(files.next());
+  }
+  if (!sawFolder) {
+    out.push(DriveApp.createFolder(FOLDER_NAME).createFile(FILE_NAME, ''));
+  } else if (!out.length) {
+    var f = DriveApp.getFoldersByName(FOLDER_NAME).next();
+    out.push(f.createFile(FILE_NAME, ''));
+  }
+  out.sort(function (a, b) { return a.getDateCreated() - b.getDateCreated(); });
+  return out;
 }
 
 function readMessages_() {
-  var content = getFile_().getBlob().getDataAsString().trim();
-  if (!content) return [];
-  return content.split('\n').filter(Boolean).map(function (line) {
-    return JSON.parse(line);
+  var seen = {}, out = [];
+  listFiles_().forEach(function (file) {
+    var content = file.getBlob().getDataAsString().trim();
+    if (!content) return;
+    content.split('\n').filter(Boolean).forEach(function (line) {
+      try {
+        var m = JSON.parse(line);
+        var key = m.id + '|' + m.ts + '|' + m.text;
+        if (!seen[key]) { seen[key] = true; out.push(m); }
+      } catch (e) {}
+    });
   });
+  out.sort(function (a, b) {
+    return String(a.ts).localeCompare(String(b.ts)) || a.id - b.id;
+  });
+  return out;
+}
+
+// In die aelteste Datei schreiben, Duplikate leeren: eine einzige Wahrheit.
+function writeAll_(messages) {
+  var files = listFiles_();
+  var content = messages.map(function (m) { return JSON.stringify(m); }).join('\n')
+    + (messages.length ? '\n' : '');
+  files[0].setContent(content);
+  for (var i = 1; i < files.length; i++) files[i].setContent('');
 }
 
 // Chat wiederherstellen (Server-Start)
@@ -64,7 +99,7 @@ function doPost(e) {
     try {
       var keep = body.action === 'clear' ? []
         : readMessages_().filter(function (m) { return String(m.ts) >= String(body.before); });
-      getFile_().setContent(keep.map(function (m) { return JSON.stringify(m); }).join('\n') + (keep.length ? '\n' : ''));
+      writeAll_(keep);
       return json_({ ok: true, count: keep.length });
     } finally {
       lock2.releaseLock();
@@ -78,12 +113,11 @@ function doPost(e) {
   lock.waitLock(10000);
   try {
     var existing = readMessages_();
-    var duplicate = existing.some(function (m) { return m.id === msg.id; });
-    if (!duplicate) {
-      var file = getFile_();
-      var content = file.getBlob().getDataAsString();
-      file.setContent(content + JSON.stringify(msg) + '\n');
-    }
+    // IDs wiederholen sich nach einem Clear: Duplikat = id+Zeit+Text
+    var duplicate = existing.some(function (m) {
+      return m.id === msg.id && m.ts === msg.ts && m.text === msg.text;
+    });
+    if (!duplicate) writeAll_(existing.concat([msg]));
     return json_({ ok: true, count: existing.length + (duplicate ? 0 : 1) });
   } finally {
     lock.releaseLock();
